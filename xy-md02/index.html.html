@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>จำลอง PLC กับ XY-MD02</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=IBM+Plex+Sans+Thai:wght@400;600;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a maintenance training bench, clear and exact
+   IDEA a PLC trainer panel on a DIN rail: real LEDs, terminals, a live serial monitor
+   PICTURE the bench itself: PLC, RS485 bus with travelling frames, sensor, fan with DO/DI loop
+   COLOUR white and black, mint #b8f5d0 field for what the PLC sees, red for faults, amber for TX
+   TYPE Space Grotesk numbers + IBM Plex Sans Thai text + Plex Mono for frames
+   LAYOUT laptop: bench full width under title, controls in three columns below; phone: stacked */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d0f0e);--ink:light-dark(#111,#eef2ef);--mut:light-dark(#5b605d,#9aa39d);--line:light-dark(#d9dcda,#2a2f2c);--panel:light-dark(#f4f5f4,#161a18);--mint:light-dark(#b8f5d0,#1d3a2a);--mintink:light-dark(#0b3d22,#b8f5d0);--red:#e5322d;--amb:#f2a900;--grn:#19b35a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans Thai",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font:700 clamp(28px,4vw,44px)/1.05 "Space Grotesk","IBM Plex Sans Thai",sans-serif;letter-spacing:-.02em;margin:0 0 6px;text-wrap:balance}
+h2{font:700 20px/1.2 "IBM Plex Sans Thai",sans-serif;margin:0 0 10px}
+.mono{font-family:"IBM Plex Mono",ui-monospace,monospace}
+button,select,input{font:inherit;font-size:16px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between}
+.sub{color:var(--mut);margin:0;max-width:60ch}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+.btn{min-height:44px;padding:0 16px;border-radius:10px;border:1.5px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer;font-weight:600}
+.btn.pri{background:var(--ink);color:var(--bg)}
+.btn:focus-visible,select:focus-visible,input:focus-visible,label.tg:focus-within{outline:3px solid var(--grn);outline-offset:2px}
+.btn:active{transform:translateY(1px)}
+</style>
+<header class="band" style="padding-bottom:12px">
+ <div class="wrap top">
+  <div>
+   <h1>PLC อ่านเซนเซอร์ XY-MD02 ผ่าน RS485</h1>
+   <p class="sub">PLC ถามเซนเซอร์ทุก 1 วินาที ลองเปลี่ยนค่าตั้งหรือใส่ปัญหา แล้วดูว่าอาการเป็นแบบไหน</p>
+  </div>
+  <div class="acts">
+   <button class="btn" id="bRun">หยุดชั่วคราว</button>
+   <button class="btn" id="bQuiz">สุ่มปัญหาให้ทาย</button>
+   <button class="btn" id="bReset">รีเซ็ตทั้งหมด</button>
+  </div>
+ </div>
+</header>
+
+<style>
+.bench{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(90px,.7fr) minmax(0,1fr);gap:0;align-items:stretch;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;position:relative}
+.rail{position:absolute;left:16px;right:16px;top:50%;height:22px;margin-top:-11px;background:repeating-linear-gradient(90deg,var(--line) 0 2px,transparent 2px 14px);opacity:.6;border-radius:3px;pointer-events:none}
+.dev{position:relative;background:var(--bg);border:1.5px solid var(--ink);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;z-index:1}
+.dev h3{margin:0;font:700 17px/1.2 "Space Grotesk","IBM Plex Sans Thai",sans-serif;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.dev h3 small{font:400 13px "IBM Plex Sans Thai";color:var(--mut)}
+.leds{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:13px}
+.led{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.led i{width:12px;height:12px;border-radius:50%;background:light-dark(#d6d9d7,#333836);box-shadow:inset 0 -2px 0 rgba(0,0,0,.18)}
+.led.on i{background:var(--grn);box-shadow:0 0 8px var(--grn)}
+.led.amb.on i{background:var(--amb);box-shadow:0 0 8px var(--amb)}
+.led.red.on i{background:var(--red);box-shadow:0 0 8px var(--red)}
+.see{background:var(--mint);color:var(--mintink);border-radius:10px;padding:12px;display:grid;grid-template-columns:1fr 1fr;gap:4px 12px}
+.see .k{font-size:13px}
+.big{font:700 clamp(30px,4.4vw,48px)/1 "Space Grotesk",sans-serif;letter-spacing:-.02em;white-space:nowrap;font-variant-numeric:tabular-nums}
+.mid{font:700 clamp(20px,2.6vw,28px)/1 "Space Grotesk",sans-serif;white-space:nowrap;font-variant-numeric:tabular-nums}
+.raw{grid-column:1/-1;font-size:13px}
+.io{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:13px}
+.io div{border:1px solid var(--line);border-radius:8px;padding:8px}
+.alm{display:flex;flex-wrap:wrap;gap:6px;min-height:28px}
+.tag{font-size:13px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--red);color:#fff}
+.tag.ok{background:transparent;color:var(--mut);border:1px solid var(--line);font-weight:400}
+.bus{position:relative;display:flex;flex-direction:column;justify-content:center;align-items:stretch;padding:0 4px;z-index:1}
+.wire{position:relative;height:30px}
+.wire::before,.wire::after{content:"";position:absolute;left:0;right:0;height:3px;border-radius:2px}
+.wire::before{top:9px;background:#d4a017}
+.wire::after{top:18px;background:#2f6fd6}
+.wire.x::before{background:#2f6fd6}.wire.x::after{background:#d4a017}
+.pk{position:absolute;top:6px;width:18px;height:18px;border-radius:5px;opacity:0}
+.pk.tx{background:var(--amb);animation:goR .45s linear}
+.pk.rx{background:var(--grn);animation:goL .45s linear}
+.pk.bad{background:var(--red);animation:goL .45s linear}
+@keyframes goR{0%{left:0;opacity:1}100%{left:calc(100% - 18px);opacity:1}}
+@keyframes goL{0%{left:calc(100% - 18px);opacity:1}100%{left:0;opacity:1}}
+.blab{font-size:13px;color:var(--mut);text-align:center;line-height:1.3}
+.fld{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;align-items:center;font-size:14px}
+.fld input[type=range]{width:100%;accent-color:var(--ink);height:44px}
+.fan{display:flex;align-items:center;gap:12px;border-top:1px dashed var(--line);padding-top:10px;font-size:13px}
+.fan svg{width:46px;height:46px;flex:none}
+.fan.run svg .bl{animation:spin .7s linear infinite;transform-origin:23px 23px}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(max-width:760px){.bench{grid-template-columns:minmax(0,1fr);gap:8px}.rail{display:none}.bus{padding:4px 0}}
+</style>
+<section class="band" style="padding-top:0">
+ <div class="wrap">
+  <div class="bench" id="bench">
+   <div class="rail"></div>
+   <div class="dev" id="plc">
+    <h3><span id="plcName">PLC (Modbus Master)</span><small>ค่าที่ PLC เห็น</small></h3>
+    <div class="leds">
+     <span class="led" id="lRun"><i></i>RUN</span>
+     <span class="led red" id="lStop"><i></i>STOP</span>
+     <span class="led amb" id="lTx"><i></i>TX</span>
+     <span class="led" id="lRx"><i></i>RX</span>
+     <span class="led red" id="lFlt"><i></i>COMM FAULT</span>
+    </div>
+    <div class="see">
+     <div><div class="k">อุณหภูมิ</div><div class="big" id="pT">--</div></div>
+     <div><div class="k">ความชื้น</div><div class="mid" id="pH" style="margin-top:6px">--</div></div>
+     <div class="raw mono" id="pRaw">ค่าดิบ: --</div>
+    </div>
+    <div class="io">
+     <div><span class="led" id="lDo"><i></i>DO Q0.0 สั่งพัดลม</span></div>
+     <div><span class="led" id="lDi"><i></i>DI I0.0 พัดลมทำงาน</span><div id="diBit" style="margin-top:4px;color:var(--mut)">บิตในโปรแกรม: 0</div></div>
+    </div>
+    <div class="alm" id="alm"></div>
+   </div>
+   <div class="bus">
+    <div class="blab" id="busTop">RS485 · A+ / B−</div>
+    <div class="wire" id="wire"><span class="pk" id="pk"></span></div>
+    <div class="blab" id="busBot">120 Ω ทั้งสองปลาย</div>
+   </div>
+   <div class="dev" id="sen">
+    <h3><span>XY-MD02</span><small>ค่าจริงในห้อง</small></h3>
+    <div class="leds"><span class="led" id="lPwr"><i></i>ไฟเลี้ยง 24 V</span><span class="led amb" id="lSrx"><i></i>ตอบกลับ</span></div>
+    <div class="fld">
+     <label for="rT">อุณหภูมิ</label><span><b class="mid" id="vT">28.5</b> °C</span>
+     <span></span><input type="range" id="rT" min="-20" max="60" step="0.1" value="28.5">
+     <label for="rH">ความชื้น</label><span><b class="mid" id="vH">62.0</b> %RH</span>
+     <span></span><input type="range" id="rH" min="0" max="100" step="0.5" value="62">
+    </div>
+    <div class="fan" id="fanBox">
+     <svg viewBox="0 0 46 46" aria-hidden="true"><circle cx="23" cy="23" r="21" fill="none" stroke="currentColor" stroke-width="2"/><g class="bl" fill="currentColor"><path d="M23 23 C20 12 26 6 30 9 C33 12 28 18 23 23Z"/><path d="M23 23 C34 20 40 26 37 30 C34 33 28 28 23 23Z"/><path d="M23 23 C26 34 20 40 16 37 C13 34 18 28 23 23Z"/><path d="M23 23 C12 26 6 20 9 16 C12 13 18 18 23 23Z"/></g><circle cx="23" cy="23" r="3" fill="var(--bg)"/></svg>
+     <div><b id="fanTxt">พัดลมหยุด</b><br><span style="color:var(--mut)">DO สั่งเมื่ออุณหภูมิเกิน SP · ส่งสถานะกลับเข้า DI</span></div>
+    </div>
+   </div>
+  </div>
+ </div>
+</section>
+
+<style>
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.card{border:1px solid var(--line);border-radius:14px;padding:16px;background:var(--bg)}
+.form{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 12px;align-items:center;font-size:15px}
+select,.num{min-height:44px;border:1.5px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);padding:0 10px;width:100%}
+.tgs{display:grid;gap:6px}
+label.tg{display:flex;align-items:center;gap:10px;min-height:44px;padding:4px 10px;border:1px solid var(--line);border-radius:8px;cursor:pointer;font-size:15px}
+label.tg input{width:20px;height:20px;accent-color:var(--red);flex:none}
+label.tg small{display:block;color:var(--mut);font-size:13px;line-height:1.3}
+.hid{display:none}
+.mask{padding:14px;border:1.5px dashed var(--red);border-radius:10px;font-size:15px}
+.ghead{font-size:13px;color:var(--mut);margin:12px 0 4px}
+@media(max-width:980px){.cols{grid-template-columns:repeat(2,minmax(0,1fr))}.cols .card:last-child{grid-column:1/-1}}
+@media(max-width:600px){.cols{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band" style="padding-top:0">
+ <div class="wrap cols">
+  <div class="card">
+   <h2>ค่าตั้งฝั่ง PLC</h2>
+   <div class="form">
+    <label for="cBaud">Baud rate</label><select id="cBaud"><option>4800</option><option selected>9600</option><option>19200</option></select>
+    <label for="cStop">Stop bit</label><select id="cStop"><option value="1" selected>1 (8N1)</option><option value="2">2 (8N2)</option></select>
+    <label for="cId">Slave ID</label><input class="num" id="cId" type="number" min="1" max="247" value="1">
+    <label for="cFc">Function</label><select id="cFc"><option value="4" selected>04 Read Input Reg.</option><option value="3">03 Read Holding Reg.</option></select>
+    <label for="cAd">Start address</label><select id="cAd"><option value="0">0x0000 (นับเลื่อน)</option><option value="1" selected>0x0001 (ถูกต้อง)</option><option value="2">0x0002</option></select>
+    <label for="cTy">ชนิดข้อมูล</label><select id="cTy"><option value="INT" selected>INT มีเครื่องหมาย</option><option value="UINT">UINT ไม่มีเครื่องหมาย</option></select>
+    <label for="cSc">Scaling</label><select id="cSc"><option value="10" selected>หาร 10</option><option value="1">ไม่หาร</option></select>
+    <label for="cSp">Alarm SP</label><input class="num" id="cSp" type="number" step="0.5" value="35">
+   </div>
+   <p class="ghead">เซนเซอร์จริงตั้งไว้: ID <span id="sId">1</span> · 9600 · stop bit <span id="sStop">1</span></p>
+  </div>
+  <div class="card">
+   <h2>ใส่ปัญหาจำลอง</h2>
+   <div id="fMask" class="mask hid">ปัญหาถูกซ่อนไว้ ดูอาการที่ PLC แล้วลองหาสาเหตุ แก้ค่าตั้งฝั่ง PLC ได้ถ้าคิดว่าตั้งผิด<br><br><button class="btn pri" id="bAns">เฉลย</button></div>
+   <div id="fList" class="tgs"></div>
+  </div>
+  <div class="card">
+   <h2>อาการและสิ่งที่ควรเช็ก</h2>
+   <div id="diag"></div>
+  </div>
+ </div>
+</section>
+
+<style>
+.log{background:light-dark(#111,#050605);color:#cfe9d9;border-radius:12px;padding:12px 14px;font:13px/1.7 "IBM Plex Mono",monospace;overflow-x:auto;min-height:220px}
+.log div{white-space:pre}
+.log .t{color:#f2c14e}.log .r{color:#7be0a0}.log .e{color:#ff7b74}
+.cnt{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:14px;margin:0 0 8px}
+.cnt b{font:700 18px "Space Grotesk";font-variant-numeric:tabular-nums}
+</style>
+<section class="band" style="padding-top:0">
+ <div class="wrap">
+  <h2>Serial monitor (เฟรมจริงบนสาย)</h2>
+  <div class="cnt"><span>สำเร็จ <b id="nOk">0</b></span><span>Timeout <b id="nTo">0</b></span><span>CRC error <b id="nCrc">0</b></span><span>Exception <b id="nEx">0</b></span></div>
+  <div class="log" id="log"></div>
+  <p class="sub" style="margin-top:10px;font-size:14px">เฟรมคำนวณ CRC-16 Modbus จริง ค่าเซนเซอร์และเวลาตอบเป็นการจำลอง</p>
+ </div>
+</section>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const FAULTS=[
+ {k:'pwr',g:'สาย/ไฟ',t:'ไฟเลี้ยงเซนเซอร์ขาด',d:'สายไฟหลุดหรือฟิวส์ขาด'},
+ {k:'ab',g:'สาย/ไฟ',t:'สาย A/B สลับกัน',d:'ต่อ A+ เข้า B−'},
+ {k:'term',g:'สาย/ไฟ',t:'ไม่มี 120 Ω + สายยาว',d:'สัญญาณสะท้อน'},
+ {k:'noise',g:'สาย/ไฟ',t:'เดินสายคู่สาย VFD',d:'สัญญาณรบกวน'},
+ {k:'dead',g:'เซนเซอร์',t:'วงจร RS485 ในเซนเซอร์เสีย',d:'เคยโดนไฟเข้าขั้ว A/B'},
+ {k:'tchip',g:'เซนเซอร์',t:'ชิปวัดอุณหภูมิเสีย',d:'อ่านได้ −40.0 ตลอด'},
+ {k:'hchip',g:'เซนเซอร์',t:'ชิปความชื้นเสียจากไอน้ำ',d:'ค้างที่ 100%'},
+ {k:'cpu',g:'PLC',t:'CPU อยู่ในโหมด STOP',d:'ไม่สแกนโปรแกรม'},
+ {k:'fuse',g:'PLC',t:'ฟิวส์กลุ่ม output ขาด',d:'DO ติดแต่โหลดไม่ทำงาน'},
+ {k:'dicom',g:'PLC',t:'สาย common ของ DI หลุด',d:'พัดลมหมุนแต่ DI ไม่ติด'},
+ {k:'diadr',g:'PLC',t:'โปรแกรมอ่าน DI ผิด address',d:'เขียน I0.1 แทน I0.0'}
+];
+const CFG_FAULTS=[['cBaud','19200','ตั้ง baud rate ผิด (19200)'],['cStop','2','ตั้ง stop bit ไม่ตรง (2)'],['cId','3','ตั้ง Slave ID ผิด (3)'],['cFc','3','ใช้ Function 03 แทน 04'],['cAd','2','ตั้ง address เลื่อนไป 1'],['cTy','UINT','เก็บเป็น UINT'],['cSc','1','ลืมหาร 10']];
+const DEF={cBaud:'9600',cStop:'1',cId:'1',cFc:'4',cAd:'1',cTy:'INT',cSc:'10',cSp:'35'};
+const S={run:true,f:{},quiz:null,n:{ok:0,to:0,crc:0,ex:0},err:0,pT:null,pH:null,raw:null,alm:false,fanFail:0,lastOk:false,log:[]};
+
+$('fList').innerHTML=['สาย/ไฟ','เซนเซอร์','PLC'].map(g=>`<p class="ghead">${g}</p>`+FAULTS.filter(f=>f.g===g).map(f=>`<label class="tg"><input type="checkbox" id="f_${f.k}"><span>${f.t}<small>${f.d}</small></span></label>`).join('')).join('');
+FAULTS.forEach(f=>$('f_'+f.k).addEventListener('change',e=>{S.f[f.k]=e.target.checked;render()}));
+
+const crc=b=>{let c=0xFFFF;for(const x of b){c^=x;for(let i=0;i<8;i++)c=c&1?(c>>1)^0xA001:c>>1}return[c&255,c>>8]};
+const hex=b=>b.map(x=>x.toString(16).toUpperCase().padStart(2,'0')).join(' ');
+const v=id=>$(id).value;
+const T=()=>+v('rT'),H=()=>+v('rH');
+
+function poll(){
+ const F=S.f;
+ if(F.cpu){S.lastOk=false;addLog('e','CPU STOP: ไม่มีการส่งคำสั่ง');logic(1);render();return}
+ const id=Math.max(0,Math.min(255,+v('cId')||0)),fc=+v('cFc'),ad=+v('cAd');
+ const req=[id,fc,0,ad,0,2];const rq=req.concat(crc(req));
+ flash('lTx');anim('tx');
+ const sensorDeaf=F.pwr||F.dead||F.ab||v('cBaud')!=='9600'||v('cStop')!=='1'||id!==1;
+ setTimeout(()=>{
+  let line;
+  if(sensorDeaf){S.n.to++;S.err++;S.lastOk=false;line=['e','TX '+hex(rq)+'   RX — ไม่มีคำตอบ (timeout 1000 ms)']}
+  else if((F.term&&Math.random()<.35)||(F.noise&&Math.random()<.3)){
+   S.n.crc++;S.err++;S.lastOk=false;flash('lRx');flash('lSrx');anim('bad');
+   const junk=[1,4,4,(Math.random()*255)|0,(Math.random()*255)|0,(Math.random()*255)|0,7,(Math.random()*255)|0,(Math.random()*255)|0];
+   line=['e','TX '+hex(rq)+'   RX '+hex(junk)+'  CRC ไม่ตรง ทิ้งเฟรม']}
+  else if(fc===3||ad===0){
+   const r=[1,fc|0x80,2];const rr=r.concat(crc(r));S.n.ex++;S.err++;S.lastOk=false;flash('lRx');flash('lSrx');anim('rx');
+   line=['e','TX '+hex(rq)+'   RX '+hex(rr)+'  Exception 02: Illegal data address']}
+  else{
+   const t=F.tchip?-400:Math.round(T()*10),h=F.hchip?1000:Math.round(H()*10);
+   const regs=ad===1?[t,h]:[h,0];const w=regs.map(x=>x&0xFFFF);
+   const r=[1,4,4,w[0]>>8,w[0]&255,w[1]>>8,w[1]&255];const rr=r.concat(crc(r));
+   S.n.ok++;S.err=0;S.lastOk=true;flash('lRx');flash('lSrx');anim('rx');
+   const dec=x=>v('cTy')==='INT'&&x>32767?x-65536:x;const sc=+v('cSc');
+   S.raw=w.map(dec);S.pT=S.raw[0]/sc;S.pH=S.raw[1]/sc;
+   line=['r','TX '+hex(rq)+'   RX '+hex(rr)]}
+  addLog(...line);logic(1);render();
+ },260);
+}
+function logic(tick){
+ const sp=+v('cSp')||35;
+ if(S.pT!=null&&!S.f.cpu){if(S.pT>sp)S.alm=true;else if(S.pT<sp-2)S.alm=false}
+ const doOn=!S.f.cpu&&S.alm,fan=doOn&&!S.f.fuse,diLed=fan&&!S.f.dicom,diBit=diLed&&!S.f.diadr&&!S.f.cpu;
+ S.io={doOn,fan,diLed,diBit};
+ if(tick)S.fanFail=doOn&&!diBit?S.fanFail+1:0;
+}
+function addLog(c,s){const d=new Date();const ts=[d.getHours(),d.getMinutes(),d.getSeconds()].map(x=>String(x).padStart(2,'0')).join(':');S.log.unshift([c,ts+'  '+s]);S.log=S.log.slice(0,9)}
+function flash(id){const e=$(id);e.classList.add('on');setTimeout(()=>e.classList.remove('on'),180)}
+function anim(c){const p=$('pk');p.className='pk';void p.offsetWidth;p.className='pk '+c}
+const led=(id,on)=>$(id).classList.toggle('on',!!on);
+const fmt=(x,d=1)=>x==null?'--':(Math.round(x*10**d)/10**d).toFixed(d);
+
+function diagnose(){
+ const out=[],io=S.io||{},F=S.f,cf=S.err>=3;
+ if(F.cpu)out.push(['PLC ไม่ทำงาน ไฟ STOP ติด','ตรวจโหมด CPU (สวิตช์ RUN/STOP หรือสั่งจากซอฟต์แวร์) และดู diagnostic buffer ว่ามี error อะไรทำให้หยุด']);
+ const last=S.log[0]?.[1]||'';
+ if(!F.cpu&&last.includes('timeout'))out.push(['TX กะพริบ แต่เซนเซอร์ไม่ตอบ (timeout)','ไล่เช็ก: ไฟเลี้ยงที่ขั้วเซนเซอร์ → สลับสาย A/B → Slave ID → baud และ stop bit → ถอดเซนเซอร์มาทดสอบกับคอมพิวเตอร์ ถ้ายังไม่ตอบแปลว่าเซนเซอร์เสีย']);
+ if(S.n.crc>0&&S.n.ok>0)out.push(['ตอบบ้างไม่ตอบบ้าง มี CRC error','ปัญหาสัญญาณ: ใส่ 120 Ω ที่ปลายบัสทั้งสองข้าง ใช้สายคู่บิดเกลียวมีชีลด์ แยกจากสาย VFD/มอเตอร์ ต่อชีลด์ลงดินด้านเดียว']);
+ if(last.includes('Exception'))out.push(['เซนเซอร์ตอบกลับเป็น Exception 02','สื่อสารได้แล้ว แต่ถามผิดที่: ใช้ Function 04 และ address 0x0001']);
+ if(S.lastOk&&S.pT!=null){
+  const t=S.pT,real=T();
+  if(Math.abs(t-real*10)<.6&&Math.abs(real)>1)out.push(['ค่าใหญ่เกินจริง 10 เท่า','ลืมหารด้วย 10 ใน scaling']);
+  else if(t>6000)out.push(['ค่าเป็นเลขแปลก 6,5xx','เก็บค่าเป็น UINT ทำให้ค่าติดลบผิด เปลี่ยนเป็น INT']);
+  else if(Math.abs(t-H())<.6&&Math.abs(T()-H())>1)out.push(['อุณหภูมิเท่ากับค่าความชื้น','address เลื่อนไป 1 ตำแหน่ง เทียบวิธีนับ address ของ PLC ยี่ห้อนี้']);
+  else if(S.raw[0]===-400&&Math.abs(real+40)>1)out.push(['อุณหภูมิค้างที่ −40.0','ชิปวัดอุณหภูมิเสีย สื่อสารได้แต่ค่าผิด เปลี่ยนเซนเซอร์']);
+  if(S.raw[1]===1000&&H()<99)out.push(['ความชื้นค้าง 100%','ชิปความชื้นเสีย มักเกิดหลังโดนไอน้ำหรือน้ำ ตรวจจุดติดตั้งก่อนเปลี่ยนตัวใหม่']);
+ }
+ if(cf)out.push(['COMM FAULT: ผิดพลาดติดกัน 3 ครั้ง','ค่าบนจอเป็นค่าเก่าที่ค้างไว้ อย่าเชื่อค่านี้จนกว่าจะสื่อสารได้']);
+ if(io.doOn&&!io.fan)out.push(['ไฟ DO Q0.0 ติด แต่พัดลมไม่หมุน','วัดแรงดันที่ขั้ว output ตรวจไฟเลี้ยงกลุ่ม output (L+/1L) ฟิวส์ ชนิด output และแรงดันคอยล์คอนแทคเตอร์']);
+ if(io.fan&&!io.diLed)out.push(['พัดลมหมุน แต่ไฟ DI I0.0 ไม่ติด','วัดแรงดันระหว่างขั้ว input กับ common ต้องได้ราว 24 V ตรวจสาย common และการต่อแบบ sink/source']);
+ if(io.diLed&&!io.diBit&&!F.cpu)out.push(['ไฟ DI ติด แต่บิตในโปรแกรมเป็น 0','ฮาร์ดแวร์ปกติ ปัญหาอยู่ที่โปรแกรม: address ผิด หรือมีการ force ค่าไว้']);
+ if(S.fanFail>=3)out.push(['Alarm Fan Fail','PLC สั่งพัดลมแล้วไม่ได้สัญญาณตอบกลับใน 3 วินาที ไล่เช็ก DO → พัดลม → DI ตามลำดับ']);
+ if(!out.length)out.push(['ระบบปกติ','PLC อ่านค่าได้ตรงกับค่าจริง ลองติ๊กช่อง "ใส่ปัญหาจำลอง" หรือกด "สุ่มปัญหาให้ทาย"']);
+ $('diag').innerHTML=out.map(([a,b])=>`<p style="margin:0 0 12px"><b>${a}</b><br><span style="color:var(--mut)">${b}</span></p>`).join('');
+}
+function render(){
+ const F=S.f,io=S.io||{},cf=S.err>=3;
+ $('vT').textContent=fmt(T());$('vH').textContent=fmt(H());
+ led('lRun',!F.cpu);led('lStop',F.cpu);led('lFlt',cf);led('lPwr',!F.pwr);
+ $('pT').textContent=S.pT==null?'--':fmt(S.pT)+(+v('cSc')===10?' °C':'');
+ $('pH').textContent=S.pH==null?'--':fmt(S.pH)+(+v('cSc')===10?' %':'');
+ $('pRaw').textContent='ค่าดิบ: '+(S.raw?S.raw.join(' , '):'--')+(cf?'  (ค่าค้าง)':'');
+ $('plc').style.borderColor=cf||F.cpu?'var(--red)':'';
+ led('lDo',io.doOn);led('lDi',io.diLed);$('diBit').textContent='บิตในโปรแกรม: '+(io.diBit?1:0);
+ $('fanBox').classList.toggle('run',!!io.fan);$('fanTxt').textContent=io.fan?'พัดลมหมุน':'พัดลมหยุด';
+ $('wire').classList.toggle('x',!!F.ab);
+ $('busTop').textContent=F.ab?'RS485 · A/B สลับ!':'RS485 · A+ / B−';
+ $('busBot').textContent=F.term?'ไม่มี 120 Ω · สาย 300 m':F.noise?'วิ่งคู่สาย VFD':'120 Ω ทั้งสองปลาย';
+ const a=[];if(S.alm)a.push('อุณหภูมิสูง');if(cf)a.push('Comm Fault');if(S.fanFail>=3)a.push('Fan Fail');if(F.cpu)a.push('CPU STOP');
+ $('alm').innerHTML=a.length?a.map(x=>`<span class="tag">${x}</span>`).join(''):'<span class="tag ok">ไม่มี alarm</span>';
+ $('nOk').textContent=S.n.ok;$('nTo').textContent=S.n.to;$('nCrc').textContent=S.n.crc;$('nEx').textContent=S.n.ex;
+ $('log').innerHTML=S.log.map(([c,s])=>`<div class="${c==='r'?'r':c==='e'?'e':'t'}">${s.replace(/&/g,'&amp;').replace(/</g,'&lt;')}</div>`).join('')||'<div>รอคำสั่งแรก…</div>';
+ diagnose();
+}
+function resetAll(){
+ Object.entries(DEF).forEach(([k,x])=>$(k).value=x);
+ FAULTS.forEach(f=>{$('f_'+f.k).checked=false});S.f={};
+ Object.assign(S,{quiz:null,n:{ok:0,to:0,crc:0,ex:0},err:0,pT:null,pH:null,raw:null,alm:false,fanFail:0,lastOk:false,log:[]});
+ $('fMask').classList.add('hid');$('fList').classList.remove('hid');$('bAns').textContent='เฉลย';
+ logic();render();
+}
+$('bReset').onclick=resetAll;
+$('bRun').onclick=()=>{S.run=!S.run;$('bRun').textContent=S.run?'หยุดชั่วคราว':'เดินต่อ'};
+$('bQuiz').onclick=()=>{
+ resetAll();
+ const pool=FAULTS.map(f=>['f',f.k,f.t]).concat(CFG_FAULTS.map(c=>['c',...c]));
+ const p=pool[(Math.random()*pool.length)|0];
+ if(p[0]==='f'){S.f[p[1]]=true;$('f_'+p[1]).checked=true;S.quiz=p[2];if(['fuse','dicom','diadr'].includes(p[1]))$('rT').value=38}
+ else{$(p[1]).value=p[2];S.quiz=p[3]}
+ if(p[2]==='UINT')$('rT').value=-6.5;
+ $('fMask').classList.remove('hid');$('fList').classList.add('hid');render();
+};
+$('bAns').onclick=()=>{$('bAns').textContent='เฉลย: '+(S.quiz||'-');$('fList').classList.remove('hid')};
+['rT','rH','cBaud','cStop','cId','cFc','cAd','cTy','cSc','cSp'].forEach(id=>$(id).addEventListener('input',()=>{logic();render()}));
+setInterval(()=>{if(S.run)poll()},1000);
+logic();render();poll();
+}
+</script>
+</body>
+</html>
